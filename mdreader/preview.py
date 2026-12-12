@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+import gc
+import html
+import time
+from collections.abc import Generator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QObject, QSignalBlocker, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QTextCursor, QTextDocument
+from PySide6.QtWidgets import QTextBrowser
+from shiboken6 import isValid
+
+from mdreader.image_resources import ImageResourceCache
+from mdreader.models import LARGE_DOCUMENT_BYTES
+from mdreader.theme import is_dark_colors, preview_stylesheet
+
+
+_PAGE_CHUNKS = 3
+
+if TYPE_CHECKING:
+    from mdreader.markdown_render import MarkdownRenderer, RenderedChunk
+
+
+@dataclass
+class _LargeRenderJob:
+    text: str
+    generation: int
+    started: float
+    ratio: float
+    steps: Generator[None, None, None]
+
+
+class PreviewBrowser(QTextBrowser):
+    statusMessage = Signal(str)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setOpenExternalLinks(False)
+        self.setOpenLinks(False)
+        self.setReadOnly(True)
+        self.image_cache = ImageResourceCache()
+        self.anchorClicked.connect(self._open_anchor)
+
+    def loadResource(self, type: int, name: QUrl | str):  # noqa: N802
+        if not isinstance(name, QUrl):
+            name = QUrl(name)
+        if type == QTextDocument.ResourceType.ImageResource:
+            return self.image_cache.load(name, max(160, self.viewport().width()), self.devicePixelRatioF())
+        return super().loadResource(type, name)
+
+    def _open_anchor(self, url: QUrl) -> None:
+        scheme = url.scheme().lower()
+        if scheme in {"http", "https"}:
+            QDesktopServices.openUrl(url)
+        elif url.toString().startswith("#"):
+            self.scrollToAnchor(url.fragment())
+        elif scheme:
+            self.statusMessage.emit("已阻止不安全的外部链接")
+
+    def release_resources(self) -> None:
+        self.image_cache.clear()
+        self.document().clear()
+
+
+class PreviewController(QObject):
+    statusMessage = Signal(str)
+    renderFinished = Signal()
+
+    def __init__(self, browser: PreviewBrowser) -> None:
+        super().__init__(browser)
+        self.browser = browser
+        self.renderer: MarkdownRenderer | None = None
+        self.base_dir: Path | None = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._render_pending)
+        self._pending_text = ""
+        self._pending_plain = False
+        self._dirty = False
+        self._active = True
+        self._enabled = True
+        self._generation = 0
+        self._last_render_ms = 0.0
+        self._last_text: str | None = None
+        self._last_plain = False
+        self._chunks: list[RenderedChunk] = []
+        self._chunk_ranges: list[tuple[int, int]] = []
+        self._large_job: _LargeRenderJob | None = None
+        self._colors: dict[str, str] | None = None
+        self._paged = False
+        self._paging = False
+        self._loaded_start = 0
+        self._pending_native_ratio: float | None = None
+        self.browser.verticalScrollBar().valueChanged.connect(self._page_visible_chunks)
+        self._body_font = "Microsoft YaHei UI"
+        self._code_font = "Consolas"
+        self._font_size = 13
+
+    @property
+    def last_render_ms(self) -> float:
+        return self._last_render_ms
+
+    def _get_renderer(self) -> MarkdownRenderer:
+        if self.renderer is None:
+            from mdreader.markdown_render import MarkdownRenderer
+
+            self.renderer = MarkdownRenderer(dark=is_dark_colors(self._colors) if self._colors else False)
+        return self.renderer
+
+    def set_base_directory(self, path: Path | None) -> None:
+        self.base_dir = path
+        self._dirty = True
+
+    def set_active(self, active: bool) -> None:
+        self._active = active
+        if not active:
+            self._timer.stop()
+            self._generation += 1
+            self._cancel_large_job()
+        elif self._dirty and self._enabled:
+            self.schedule(self._pending_text, self._pending_plain)
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = enabled
+        if not enabled:
+            self._timer.stop()
+            self._generation += 1
+            self._cancel_large_job()
+
+    def set_theme(self, colors: dict[str, str], body_font: str, code_font: str, font_size: int) -> None:
+        self._colors = colors
+        self._body_font = body_font
+        self._code_font = code_font
+        self._font_size = font_size
+        if self.renderer is not None:
+            self.renderer.set_dark(is_dark_colors(colors))
+        self.browser.document().setDefaultStyleSheet(
+            preview_stylesheet(colors, body_font, code_font, font_size)
+        )
+        font = self.browser.font()
+        font.setFamily(body_font)
+        font.setPointSize(font_size)
+        self.browser.setFont(font)
+        if self._last_text is not None:
+            self._pending_text = self._last_text
+            self._pending_plain = self._last_plain
+            self._dirty = True
+            self.schedule(self._pending_text, self._pending_plain, immediate=True)
+
+    def schedule(self, text: str, plain_text: bool = False, immediate: bool = False) -> None:
+        self._pending_text = text
+        self._pending_plain = plain_text
+        self._dirty = True
+        if not self._active or not self._enabled:
+            return
+        self._timer.stop()
+        self._generation += 1
+        self._cancel_large_job()
+        if immediate:
+            self._render_pending()
+        else:
+            delay = 800 if self._last_render_ms > 100 else 300
+            self._timer.start(delay)
+
+    def _render_pending(self) -> None:
+        if not self._active or not self._enabled or not self._dirty:
+            return
+        generation = self._generation
+        text = self._pending_text
+        plain = self._pending_plain
+        ratio = self.scroll_ratio()
+        started = time.perf_counter()
+        renderer = self._get_renderer() if text and not plain else None
+        if renderer is not None and len(text.encode("utf-8")) > LARGE_DOCUMENT_BYTES:
+            self._start_large_job(text, generation, ratio, started)
+            return
+        try:
+            fragment = f"<pre>{html.escape(text)}</pre>" if plain else (
+                renderer.render(text, self.base_dir) if renderer is not None else ""
+            )
+            self._render_small(fragment)
+        except Exception as exc:
+            self._render_small(f"<pre>{html.escape(text)}</pre>")
+            self.statusMessage.emit(f"渲染异常，已回退为纯文本：{exc}")
+        self._finish_render(text, plain, ratio, started)
+
+    def _finish_render(self, text: str, plain: bool, ratio: float, started: float) -> None:
+        self._last_text = text
+        self._last_plain = plain
+        self._dirty = False
+        self._last_render_ms = (time.perf_counter() - started) * 1000
+        if self._paged:
+            gc.collect()
+        QTimer.singleShot(0, lambda: self._restore_scroll_if_valid(ratio))
+        self.renderFinished.emit()
+
+    def _render_small(self, fragment: str) -> None:
+        document = self.browser.document()
+        self._paged = False
+        self._loaded_start = 0
+        document.setHtml(f"<html><body>{fragment}</body></html>")
+        self._chunks = []
+        self._chunk_ranges = []
+
+    def _start_large_job(
+        self, text: str, generation: int, ratio: float, started: float
+    ) -> None:
+        self._cancel_large_job()
+        job = _LargeRenderJob(
+            text=text,
+            generation=generation,
+            started=started,
+            ratio=ratio,
+            steps=self._large_steps(text, generation, ratio),
+        )
+        self._large_job = job
+        QTimer.singleShot(0, self._advance_large_job)
+
+    def _advance_large_job(self) -> None:
+        job = self._large_job
+        if job is None or job.generation != self._generation:
+            return
+        try:
+            next(job.steps)
+        except StopIteration:
+            self._large_job = None
+            self._finish_render(job.text, False, job.ratio, job.started)
+        except Exception as exc:
+            self._large_job = None
+            self._render_small(f"<pre>{html.escape(job.text)}</pre>")
+            self.statusMessage.emit(f"渲染异常，已回退为纯文本：{exc}")
+            self._finish_render(job.text, False, job.ratio, job.started)
+        else:
+            if self._large_job is job:
+                QTimer.singleShot(0, self._advance_large_job)
+
+    def _large_steps(
+        self, text: str, generation: int, ratio: float
+    ) -> Generator[None, None, None]:
+        chunks: list[RenderedChunk] = []
+        renderer = self._get_renderer()
+        for chunk in renderer.iter_render_chunks(text, self.base_dir):
+            if generation != self._generation:
+                return
+            chunks.append(chunk)
+            yield
+
+        if generation != self._generation or not chunks:
+            return
+        if not self._chunks or len(chunks) != len(self._chunks):
+            center = round(ratio * (len(chunks) - 1))
+            self._load_window(chunks, center - _PAGE_CHUNKS // 2, ratio)
+            return
+
+        document = self.browser.document()
+        old_chunks = self._chunks
+        self._chunks = chunks
+        for index in range(len(chunks) - 1, -1, -1):
+            if generation != self._generation:
+                return
+            new_chunk = chunks[index]
+            old_chunk = old_chunks[index]
+            if new_chunk.source_hash == old_chunk.source_hash and new_chunk.html == old_chunk.html:
+                continue
+            local_index = index - self._loaded_start
+            if 0 <= local_index < len(self._chunk_ranges):
+                start, end = self._chunk_ranges[local_index]
+                cursor = QTextCursor(document)
+                cursor.setPosition(start)
+                cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                cursor.insertHtml(new_chunk.html)
+                new_end = cursor.position()
+                delta = new_end - end
+                self._chunk_ranges[local_index] = (start, new_end)
+                for later in range(local_index + 1, len(self._chunk_ranges)):
+                    later_start, later_end = self._chunk_ranges[later]
+                    self._chunk_ranges[later] = (later_start + delta, later_end + delta)
+            yield
+
+    def _load_window(self, chunks: list[RenderedChunk], start: int, ratio: float) -> None:
+        self._paging = True
+        try:
+            self._paged = True
+            start = max(0, min(start, len(chunks) - _PAGE_CHUNKS))
+            selected = chunks[start : start + _PAGE_CHUNKS]
+            document = self.browser.document()
+            self.browser.image_cache.clear()
+            document.clear()
+            self._chunks = chunks
+            self._loaded_start = start
+            self._chunk_ranges = []
+            cursor = QTextCursor(document)
+            cursor.beginEditBlock()
+            try:
+                for index, chunk in enumerate(selected):
+                    chunk_start = cursor.position()
+                    cursor.insertHtml(chunk.html)
+                    chunk_end = cursor.position()
+                    self._chunk_ranges.append((chunk_start, chunk_end))
+                    if index < len(selected) - 1:
+                        cursor.insertBlock()
+            finally:
+                cursor.endEditBlock()
+            local_span = max(1, len(selected) - 1)
+            global_span = max(1, len(chunks) - 1)
+            local_ratio = (ratio * global_span - start) / local_span
+            self._pending_native_ratio = max(0.0, min(1.0, local_ratio))
+            QTimer.singleShot(0, self._restore_pending_native_ratio)
+        finally:
+            self._paging = False
+
+    def _page_visible_chunks(self) -> None:
+        if not self._paged or self._paging or self._large_job is not None or not self._chunks:
+            return
+        ratio = self._native_ratio()
+        loaded_end = self._loaded_start + len(self._chunk_ranges)
+        if ratio >= 0.85 and loaded_end < len(self._chunks):
+            self._load_window(self._chunks, self._loaded_start + 1, self.scroll_ratio())
+        elif ratio <= 0.15 and self._loaded_start > 0:
+            self._load_window(self._chunks, self._loaded_start - 1, self.scroll_ratio())
+
+    def _restore_pending_native_ratio(self) -> None:
+        if self._pending_native_ratio is None or not isValid(self.browser):
+            return
+        ratio = self._pending_native_ratio
+        self._pending_native_ratio = None
+        self._set_native_ratio(ratio)
+
+    def _cancel_large_job(self) -> None:
+        job = self._large_job
+        self._large_job = None
+        if job is not None:
+            job.steps.close()
+
+    def _native_ratio(self) -> float:
+        bar = self.browser.verticalScrollBar()
+        maximum = bar.maximum() - bar.minimum()
+        return 0.0 if maximum <= 0 else (bar.value() - bar.minimum()) / maximum
+
+    def _set_native_ratio(self, ratio: float) -> None:
+        bar = self.browser.verticalScrollBar()
+        maximum = bar.maximum() - bar.minimum()
+        if maximum > 0:
+            blocker = QSignalBlocker(bar)
+            bar.setValue(round(bar.minimum() + max(0.0, min(1.0, ratio)) * maximum))
+            del blocker
+
+    def scroll_ratio(self) -> float:
+        if self._paged and len(self._chunks) > 1 and self._chunk_ranges:
+            global_position = self._loaded_start + self._native_ratio() * (len(self._chunk_ranges) - 1)
+            return max(0.0, min(1.0, global_position / (len(self._chunks) - 1)))
+        return self._native_ratio()
+
+    def _restore_scroll_if_valid(self, ratio: float) -> None:
+        if isValid(self) and isValid(self.browser):
+            self.set_scroll_ratio(ratio)
+
+    def set_scroll_ratio(self, ratio: float) -> None:
+        ratio = max(0.0, min(1.0, ratio))
+        if not self._paged or not self._chunks:
+            self._set_native_ratio(ratio)
+            return
+        target = ratio * (len(self._chunks) - 1)
+        loaded_end = self._loaded_start + len(self._chunk_ranges) - 1
+        if not self._chunk_ranges or target < self._loaded_start or target > loaded_end:
+            self._load_window(self._chunks, round(target) - _PAGE_CHUNKS // 2, ratio)
+            return
+        local_span = max(1, len(self._chunk_ranges) - 1)
+        self._set_native_ratio((target - self._loaded_start) / local_span)
+
+    def release(self) -> None:
+        self._timer.stop()
+        self._generation += 1
+        self._cancel_large_job()
+        self._chunks = []
+        self._chunk_ranges = []
+        self._paged = False
+        self._loaded_start = 0
+        self._pending_native_ratio = None
+        self._last_text = None
+        self._dirty = True
+        self.browser.release_resources()

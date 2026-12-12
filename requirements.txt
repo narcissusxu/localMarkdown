@@ -1,0 +1,6 @@
+PySide6-Essentials==6.7.2
+markdown-it-py==3.0.0
+mdit-py-plugins==0.4.2
+Pygments==2.18.0
+charset-normalizer==3.4.2
+PyInstaller==6.16.0

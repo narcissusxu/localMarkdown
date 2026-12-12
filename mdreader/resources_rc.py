@@ -1,0 +1,256 @@
+# Resource object code (Python 3)
+# Created by: object code
+# Created by: The Resource Compiler for Qt version 6.9.2
+# WARNING! All changes made in this file will be lost!
+
+from PySide6 import QtCore
+
+qt_resource_data = b"\
+\x00\x00\x00\xe7\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 24 24\x22><path\
+ d=\x22M20 15.2A8.5\
+ 8.5 0 0 1 8.8 4\
+a8.5 8.5 0 1 0 1\
+1.2 11.2z\x22 fill=\
+\x22none\x22 stroke=\x22c\
+urrentColor\x22 str\
+oke-width=\x221.5\x22 \
+stroke-linecap=\x22\
+round\x22 stroke-li\
+nejoin=\x22round\x22/>\
+</svg>\
+\x00\x00\x00\xaa\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 24 24\x22><path\
+ d=\x22M5 12h14M7 1\
+6h10\x22 fill=\x22none\
+\x22 stroke=\x22curren\
+tColor\x22 stroke-w\
+idth=\x221.5\x22 strok\
+e-linecap=\x22round\
+\x22/></svg>\
+\x00\x00\x00\xd9\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 24 24\x22><path\
+ d=\x22M6 2h8l4 4v1\
+6H6zM14 2v5h4M9 \
+12h6M12 9v6\x22 fil\
+l=\x22none\x22 stroke=\
+\x22currentColor\x22 s\
+troke-width=\x221.5\
+\x22 stroke-linecap\
+=\x22round\x22 stroke-\
+linejoin=\x22round\x22\
+/></svg>\
+\x00\x00\x00\xdc\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 24 24\x22><path\
+ d=\x22m4 16-1 5 5-\
+1L20 8l-4-4zM14 \
+6l4 4M4 16l4 4\x22 \
+fill=\x22none\x22 stro\
+ke=\x22currentColor\
+\x22 stroke-width=\x22\
+1.5\x22 stroke-line\
+cap=\x22round\x22 stro\
+ke-linejoin=\x22rou\
+nd\x22/></svg>\
+\x00\x00\x01!\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 24 24\x22><path\
+ d=\x22M2 12s3.5-6 \
+10-6 10 6 10 6-3\
+.5 6-10 6S2 12 2\
+ 12z\x22 fill=\x22none\
+\x22 stroke=\x22curren\
+tColor\x22 stroke-w\
+idth=\x221.5\x22 strok\
+e-linejoin=\x22roun\
+d\x22/><circle cx=\x22\
+12\x22 cy=\x2212\x22 r=\x222\
+.5\x22 fill=\x22none\x22 \
+stroke=\x22currentC\
+olor\x22 stroke-wid\
+th=\x221.5\x22/></svg>\
+\
+\x00\x00\x01R\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 24 24\x22><circ\
+le cx=\x2212\x22 cy=\x221\
+2\x22 r=\x224\x22 fill=\x22n\
+one\x22 stroke=\x22cur\
+rentColor\x22 strok\
+e-width=\x221.5\x22/><\
+path d=\x22M12 2v2M\
+12 20v2M2 12h2M2\
+0 12h2M4.9 4.9l1\
+.4 1.4M17.7 17.7\
+l1.4 1.4M19.1 4.\
+9l-1.4 1.4M6.3 1\
+7.7l-1.4 1.4\x22 fi\
+ll=\x22none\x22 stroke\
+=\x22currentColor\x22 \
+stroke-width=\x221.\
+5\x22 stroke-lineca\
+p=\x22round\x22/></svg\
+>\
+\x00\x00\x01\x03\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 24 24\x22><path\
+ d=\x22M3 7a2 2 0 0\
+ 1 2-2h5l2 2h7a2\
+ 2 0 0 1 2 2v9a2\
+ 2 0 0 1-2 2H5a2\
+ 2 0 0 1-2-2zM3 \
+10h18\x22 fill=\x22non\
+e\x22 stroke=\x22curre\
+ntColor\x22 stroke-\
+width=\x221.5\x22 stro\
+ke-linecap=\x22roun\
+d\x22 stroke-linejo\
+in=\x22round\x22/></sv\
+g>\
+\x00\x00\x01\xaa\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 64 64\x22><path\
+ d=\x22M13 5h25l13 \
+13v39a2 2 0 0 1-\
+2 2H13a2 2 0 0 1\
+-2-2V7a2 2 0 0 1\
+ 2-2z\x22 fill=\x22#FA\
+F9F6\x22 stroke=\x22#8\
+A6E4B\x22 stroke-wi\
+dth=\x222.5\x22 stroke\
+-linejoin=\x22round\
+\x22/><path d=\x22M38 \
+5v14h13\x22 fill=\x22#\
+F2F1ED\x22 stroke=\x22\
+#8A6E4B\x22 stroke-\
+width=\x222.5\x22 stro\
+ke-linejoin=\x22rou\
+nd\x22/><path d=\x22M2\
+0 29h22M20 38h22\
+M20 47h15\x22 fill=\
+\x22none\x22 stroke=\x22#\
+5C6169\x22 stroke-w\
+idth=\x222.5\x22 strok\
+e-linecap=\x22round\
+\x22/></svg>\
+\x00\x00\x00\xdc\
+<\
+svg xmlns=\x22http:\
+//www.w3.org/200\
+0/svg\x22 viewBox=\x22\
+0 0 24 24\x22><path\
+ d=\x22M5 3h12l4 4v\
+14H3V3zM7 3v6h9V\
+3M7 21v-8h10v8\x22 \
+fill=\x22none\x22 stro\
+ke=\x22currentColor\
+\x22 stroke-width=\x22\
+1.5\x22 stroke-line\
+cap=\x22round\x22 stro\
+ke-linejoin=\x22rou\
+nd\x22/></svg>\
+"
+
+qt_resource_name = b"\
+\x00\x05\
+\x00o\xa6S\
+\x00i\
+\x00c\x00o\x00n\x00s\
+\x00\x08\
+\x06aTG\
+\x00m\
+\x00o\x00o\x00n\x00.\x00s\x00v\x00g\
+\x00\x08\
+\x0f\xa8W\x07\
+\x00h\
+\x00i\x00d\x00e\x00.\x00s\x00v\x00g\
+\x00\x07\
+\x04\xcaZ'\
+\x00n\
+\x00e\x00w\x00.\x00s\x00v\x00g\
+\x00\x08\
+\x0b\x07W\xa7\
+\x00e\
+\x00d\x00i\x00t\x00.\x00s\x00v\x00g\
+\x00\x07\
+\x0c\xf8Z\x07\
+\x00e\
+\x00y\x00e\x00.\x00s\x00v\x00g\
+\x00\x07\
+\x0a\xc1Z'\
+\x00s\
+\x00u\x00n\x00.\x00s\x00v\x00g\
+\x00\x08\
+\x06\xc1T\x07\
+\x00o\
+\x00p\x00e\x00n\x00.\x00s\x00v\x00g\
+\x00\x07\
+\x08sZ\x07\
+\x00a\
+\x00p\x00p\x00.\x00s\x00v\x00g\
+\x00\x08\
+\x08\xc8U\xe7\
+\x00s\
+\x00a\x00v\x00e\x00.\x00s\x00v\x00g\
+"
+
+qt_resource_struct = b"\
+\x00\x00\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x01\
+\x00\x00\x00\x00\x00\x00\x00\x00\
+\x00\x00\x00\x00\x00\x02\x00\x00\x00\x09\x00\x00\x00\x02\
+\x00\x00\x00\x00\x00\x00\x00\x00\
+\x00\x00\x00<\x00\x00\x00\x00\x00\x01\x00\x00\x01\x99\
+\x00\x00\x01\xa2\x11x\xff0\
+\x00\x00\x00\x10\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\
+\x00\x00\x01\xa2\x11x\xec\x8a\
+\x00\x00\x00\x8e\x00\x00\x00\x00\x00\x01\x00\x00\x05\xd1\
+\x00\x00\x01\xa2\x11x\xb4\xa6\
+\x00\x00\x00\xa4\x00\x00\x00\x00\x00\x01\x00\x00\x06\xd8\
+\x00\x00\x01\xa2\x11x\xa6\xc6\
+\x00\x00\x00\xb8\x00\x00\x00\x00\x00\x01\x00\x00\x08\x86\
+\x00\x00\x01\xa2\x11x\xbf#\
+\x00\x00\x00z\x00\x00\x00\x00\x00\x01\x00\x00\x04{\
+\x00\x00\x01\xa2\x11x\xe1\xdc\
+\x00\x00\x00P\x00\x00\x00\x00\x00\x01\x00\x00\x02v\
+\x00\x00\x01\xa2\x11x\xc8\xc6\
+\x00\x00\x00f\x00\x00\x00\x00\x00\x01\x00\x00\x03V\
+\x00\x00\x01\xa2\x11x\xd3\xdb\
+\x00\x00\x00&\x00\x00\x00\x00\x00\x01\x00\x00\x00\xeb\
+\x00\x00\x01\xa2\x11x\xf4\xa9\
+"
+
+def qInitResources():
+    QtCore.qRegisterResourceData(0x03, qt_resource_struct, qt_resource_name, qt_resource_data)
+
+def qCleanupResources():
+    QtCore.qUnregisterResourceData(0x03, qt_resource_struct, qt_resource_name, qt_resource_data)
+
+qInitResources()

@@ -1,0 +1,13 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file alias="app.svg">icons/app.svg</file>
+    <file alias="open.svg">icons/open.svg</file>
+    <file alias="save.svg">icons/save.svg</file>
+    <file alias="edit.svg">icons/edit.svg</file>
+    <file alias="eye.svg">icons/eye.svg</file>
+    <file alias="sun.svg">icons/sun.svg</file>
+    <file alias="moon.svg">icons/moon.svg</file>
+    <file alias="hide.svg">icons/hide.svg</file>
+    <file alias="new.svg">icons/new.svg</file>
+  </qresource>
+</RCC>

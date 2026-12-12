@@ -1,0 +1,12 @@
+[project]
+name = "mdreader"
+version = "1.0.0"
+description = "Lightweight Windows Markdown reader and editor"
+requires-python = ">=3.10,<3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "performance: hardware-dependent performance measurements",
+]
