@@ -47,6 +47,7 @@ class RenderedChunk:
     end_line: int
     source_hash: str
     html: str
+    code_blocks: dict[str, str]
 
 
 class _QtRenderer(RendererHTML):
@@ -55,11 +56,14 @@ class _QtRenderer(RendererHTML):
         self.dark = False
         self.base_dir = Path.cwd()
         self._link_stack: list[bool] = []
+        # 本次 render 产出的代码块：anchor_id -> 原始源码
+        self.code_blocks: dict[str, str] = {}
 
     def render(
         self, tokens: Sequence[Token], options: Any, env: Any
     ) -> str:
         self._link_stack = []
+        self.code_blocks = {}
         return super().render(tokens, options, env)
 
     def renderToken(self, tokens: Sequence[Token], idx: int, options: Any, env: Any) -> str:
@@ -99,12 +103,16 @@ class _QtRenderer(RendererHTML):
         )
 
     def code_block(self, tokens: Sequence[Token], idx: int, options: Any, env: Any) -> str:
-        return self._code_container("", escapeHtml(tokens[idx].content))
+        source = tokens[idx].content
+        anchor = self._register_code(source)
+        return self._code_container("", escapeHtml(source), anchor)
 
     def fence(self, tokens: Sequence[Token], idx: int, options: Any, env: Any) -> str:
         token = tokens[idx]
         info = unescapeAll(token.info).strip() if token.info else ""
         language = info.split(maxsplit=1)[0] if info else ""
+        source = token.content
+        anchor = self._register_code(source)
         highlighted = ""
         if language:
             try:
@@ -112,8 +120,8 @@ class _QtRenderer(RendererHTML):
             except ClassNotFound:
                 pass
             else:
-                highlighted = self._highlight(token.content, lexer)
-        return self._code_container(language, highlighted or escapeHtml(token.content))
+                highlighted = self._highlight(source, lexer)
+        return self._code_container(language, highlighted or escapeHtml(source), anchor)
 
     def _highlight(self, source: str, lexer: Any) -> str:
         result: list[str] = []
@@ -130,7 +138,13 @@ class _QtRenderer(RendererHTML):
                 result.append(escaped)
         return "".join(result)
 
-    def _code_container(self, language: str, content: str) -> str:
+    def _register_code(self, source: str) -> str:
+        """为代码块分配稳定锚点 id（基于原始源码哈希），并登记原始内容。"""
+        anchor = "cb-" + hashlib.sha256(source.encode("utf-8")).hexdigest()[:10]
+        self.code_blocks[anchor] = source
+        return anchor
+
+    def _code_container(self, language: str, content: str, anchor: str) -> str:
         background = "#1e1e1e" if self.dark else "#f5f5f5"
         label = ""
         class_attr = ""
@@ -140,6 +154,7 @@ class _QtRenderer(RendererHTML):
             class_attr = f' class="language-{escaped_language}"'
         return (
             f'{label}<pre style="background-color:{background}; font-family:Consolas,monospace">'
+            f'<a name="{anchor}"></a>'
             f'<code{class_attr} style="font-family:Consolas,monospace">{content}</code></pre>\n'
         )
 
@@ -245,6 +260,11 @@ class MarkdownRenderer:
     def set_dark(self, dark: bool) -> None:
         self._renderer.dark = bool(dark)
 
+    @property
+    def code_blocks(self) -> dict[str, str]:
+        """最近一次 render(...) 收集到的代码块：anchor_id -> 原始源码。"""
+        return self._renderer.code_blocks
+
     def render(self, text: str, base_dir: Optional[Path] = None) -> str:
         self._set_base_dir(base_dir)
         env: dict[str, Any] = {}
@@ -340,12 +360,14 @@ class MarkdownRenderer:
                 rule(state)
             tokens = state.tokens
         rendered = self._renderer.render(tokens, self._md.options, env)
-        return RenderedChunk(
+        chunk = RenderedChunk(
             start_line=start,
             end_line=end,
             source_hash=hashlib.sha256(source.encode("utf-8")).hexdigest(),
             html=rendered,
+            code_blocks=dict(self._renderer.code_blocks),
         )
+        return chunk
 
     def _set_base_dir(self, base_dir: Optional[Path]) -> None:
         self._renderer.base_dir = (base_dir or Path.cwd()).resolve()

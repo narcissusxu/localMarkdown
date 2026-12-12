@@ -6,11 +6,21 @@ import time
 from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-from PySide6.QtCore import QObject, QSignalBlocker, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QTextCursor, QTextDocument
-from PySide6.QtWidgets import QTextBrowser
+from PySide6.QtCore import QObject, QRect, QSignalBlocker, QTimer, QUrl, Signal, Qt
+from PySide6.QtGui import (
+    QClipboard,
+    QColor,
+    QDesktopServices,
+    QMouseEvent,
+    QPainter,
+    QTextBlock,
+    QTextCursor,
+    QTextDocument,
+    QTextFrame,
+)
+from PySide6.QtWidgets import QApplication, QPushButton, QTextBrowser, QWidget
 from shiboken6 import isValid
 
 from mdreader.image_resources import ImageResourceCache
@@ -33,6 +43,59 @@ class _LargeRenderJob:
     steps: Generator[None, None, None]
 
 
+class _CopyButton(QPushButton):
+    """浮在代码块右上角的复制按钮。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFixedSize(56, 24)
+        self.setText("复制")
+        self._copied = False
+        self._reset_timer = QTimer(self)
+        self._reset_timer.setSingleShot(True)
+        self._reset_timer.setInterval(1500)
+        self._reset_timer.timeout.connect(self._restore)
+        self._apply_style()
+
+    def _apply_style(self) -> None:
+        self.setStyleSheet(
+            "QPushButton {"
+            "  background: rgba(255,255,255,0.92);"
+            "  color: #333;"
+            "  border: 1px solid #ddd;"
+            "  border-radius: 4px;"
+            "  padding: 0px 6px;"
+            "  font-size: 11px;"
+            "}"
+            "QPushButton:hover {"
+            "  background: #fff;"
+            "  border-color: #999;"
+            "}"
+        )
+
+    def mark_copied(self) -> None:
+        self._copied = True
+        self.setText("已复制 ✓")
+        self.setStyleSheet(
+            "QPushButton {"
+            "  background: rgba(220,255,220,0.92);"
+            "  color: #2a6e2a;"
+            "  border: 1px solid #7ac97a;"
+            "  border-radius: 4px;"
+            "  padding: 0px 6px;"
+            "  font-size: 11px;"
+            "}"
+        )
+        self._reset_timer.start()
+
+    def _restore(self) -> None:
+        self._copied = False
+        self.setText("复制")
+        self._apply_style()
+
+
 class PreviewBrowser(QTextBrowser):
     statusMessage = Signal(str)
 
@@ -43,6 +106,25 @@ class PreviewBrowser(QTextBrowser):
         self.setReadOnly(True)
         self.image_cache = ImageResourceCache()
         self.anchorClicked.connect(self._open_anchor)
+        # 代码块复制功能
+        self._code_blocks: dict[str, str] = {}
+        self._current_anchor: str | None = None
+        self._copy_btn: _CopyButton = _CopyButton(self)
+        self._copy_btn.hide()
+        self._copy_btn.clicked.connect(self._copy_current_code)
+        # 暗色主题时切换按钮样式
+        self._dark_mode = False
+
+    def set_code_blocks(self, blocks: dict[str, str]) -> None:
+        """每次渲染完成后由 PreviewController 注入锚点→源码映射。"""
+        self._code_blocks = dict(blocks)
+        self._hide_copy_button()
+
+    def set_copy_button_dark(self, dark: bool) -> None:
+        self._dark_mode = dark
+        # 按钮样式在 _CopyButton 内部硬编码浅色风格，主题切换时重建
+        if self._copy_btn is not None:
+            self._copy_btn.setStyleSheet(self._copy_btn.styleSheet())
 
     def loadResource(self, type: int, name: QUrl | str):  # noqa: N802
         if not isinstance(name, QUrl):
@@ -63,6 +145,178 @@ class PreviewBrowser(QTextBrowser):
     def release_resources(self) -> None:
         self.image_cache.clear()
         self.document().clear()
+        self._code_blocks = {}
+        self._hide_copy_button()
+
+    # -------- 代码块复制按钮 --------
+
+    def mouseMoveEvent(self, ev: QMouseEvent) -> None:  # noqa: N802
+        super().mouseMoveEvent(ev)
+        self._update_copy_button(ev.pos())
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self._hide_copy_button()
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        if self._current_anchor is not None:
+            self._show_copy_button_for(self._current_anchor)
+
+    def _hide_copy_button(self) -> None:
+        self._current_anchor = None
+        if self._copy_btn is not None:
+            self._copy_btn.hide()
+
+    def _update_copy_button(self, view_pos) -> None:
+        if not self._code_blocks or self.document() is None or self.document().isEmpty():
+            self._hide_copy_button()
+            return
+        cursor = self.cursorForPosition(view_pos)
+        anchor = self._find_anchor_at(cursor)
+        if anchor is None:
+            self._hide_copy_button()
+            return
+        if self._current_anchor != anchor:
+            self._show_copy_button_for(anchor)
+        else:
+            self._reposition_copy_button(anchor)
+
+    def _find_anchor_at(self, cursor) -> str | None:
+        """从 cursor 所在 block 向上向下找最近的带锚点且覆盖当前光标位置的代码块起点。"""
+        doc = self.document()
+        if doc is None:
+            return None
+        block = cursor.block()
+        if not block.isValid():
+            return None
+        current_pos = cursor.position()
+        # 先找当前 block 自身有没有锚点
+        anchor = self._anchor_of_block(block)
+        if anchor and anchor in self._code_blocks:
+            return anchor
+        # 向下收集连续的 pre block（背景色有效且不是黑色），找到第一个带锚点的
+        anchor = self._scan_down_for_anchor(block, current_pos)
+        if anchor is not None:
+            return anchor
+        # 向上也看看（pre 起点可能在当前 block 之上）
+        return self._scan_up_for_anchor(block, current_pos)
+
+    @staticmethod
+    def _anchor_of_block(block) -> str | None:
+        for frag_it in block.begin():
+            names = frag_it.fragment().charFormat().anchorNames()
+            for name in names:
+                if name.startswith("cb-"):
+                    return name
+            break
+        return None
+
+    @staticmethod
+    def _is_code_block(block) -> bool:
+        """代码块内的 block：背景色有效且不是 Qt 默认黑色。"""
+        bg = block.blockFormat().background().color()
+        return bg.isValid() and bg.red() != 0 and bg.green() != 0 and bg.blue() != 0
+
+    def _scan_down_for_anchor(self, start_block, current_pos: int) -> str | None:
+        block = start_block.next()
+        while block.isValid():
+            if not self._is_code_block(block):
+                return None
+            anchor = self._anchor_of_block(block)
+            if anchor is not None and anchor in self._code_blocks:
+                return anchor
+            block = block.next()
+        return None
+
+    def _scan_up_for_anchor(self, start_block, current_pos: int) -> str | None:
+        """向上找到代码块起点（第一个带锚点的 block）。"""
+        cur = start_block
+        while cur.isValid() and self._is_code_block(cur):
+            anchor = self._anchor_of_block(cur)
+            if anchor is not None and anchor in self._code_blocks:
+                return anchor
+            cur = cur.previous()
+        return None
+
+    def _code_block_range(self, anchor: str) -> tuple[int, int, int] | None:
+        """根据锚点找代码块的文档 position range：返回 (start_pos, end_pos, top_block_number)。"""
+        doc = self.document()
+        if doc is None:
+            return None
+        anchor_block: QTextBlock | None = None
+        frame: QTextFrame | None = doc.rootFrame()
+        if frame is None:
+            return None
+        # 遍历 rootFrame 下的所有 block
+        it = frame.begin()
+        while not it.atEnd():
+            block = it.currentBlock()
+            if block.isValid():
+                names = []
+                frag_it = block.begin()
+                while frag_it != block.end():
+                    names = frag_it.fragment().charFormat().anchorNames()
+                    break
+                if anchor in names:
+                    anchor_block = block
+                    break
+            it += 1
+        if anchor_block is None:
+            return None
+        start_pos = anchor_block.position()
+        block = anchor_block.next()
+        end_pos = anchor_block.position() + anchor_block.length()
+        while block.isValid() and self._is_code_block(block):
+            end_pos = block.position() + block.length()
+            block = block.next()
+        return (start_pos, end_pos, anchor_block.blockNumber())
+
+    def _show_copy_button_for(self, anchor: str) -> None:
+        if anchor not in self._code_blocks:
+            self._hide_copy_button()
+            return
+        self._current_anchor = anchor
+        self._reposition_copy_button(anchor)
+        self._copy_btn.show()
+        self._copy_btn.raise_()
+
+    def _reposition_copy_button(self, anchor: str) -> None:
+        rng = self._code_block_range(anchor)
+        if rng is None:
+            return
+        start_pos, end_pos, _ = rng
+        cursor = self.textCursor()
+        # 用一个临时 cursor 拿到代码块首尾在 viewport 中的坐标
+        start_cursor = self.textCursor()
+        start_cursor.setPosition(start_pos)
+        end_cursor = self.textCursor()
+        end_cursor.setPosition(max(start_pos + 1, end_pos - 1))
+        start_rect = self.cursorRect(start_cursor)
+        end_rect = self.cursorRect(end_cursor)
+        # 代码块整体矩形：y 范围从 start 到 end，x 取最左和最右
+        top = start_rect.top()
+        bottom = end_rect.bottom()
+        # 先估算一个宽度：用整个 start_rect 的宽度作为近似
+        width_guess = max(start_rect.width(), 200)
+        right = start_rect.left() + width_guess
+        block_rect = QRect(start_rect.left(), top, width_guess, bottom - top)
+        btn_size = self._copy_btn.size()
+        # 定位到右上角，加一点 margin
+        x = block_rect.right() - btn_size.width() - 8
+        y = block_rect.top() + 8
+        # 限制在 viewport 内
+        if x < 4:
+            x = 4
+        if y < 4:
+            y = 4
+        self._copy_btn.move(int(x), int(y))
+
+    def _copy_current_code(self) -> None:
+        if self._current_anchor is None or self._current_anchor not in self._code_blocks:
+            return
+        QApplication.clipboard().setText(self._code_blocks[self._current_anchor])
+        self._copy_btn.mark_copied()
 
 
 class PreviewController(QObject):
@@ -94,6 +348,7 @@ class PreviewController(QObject):
         self._paging = False
         self._loaded_start = 0
         self._pending_native_ratio: float | None = None
+        self._code_blocks: dict[str, str] = {}
         self.browser.verticalScrollBar().valueChanged.connect(self._page_visible_chunks)
         self._body_font = "Microsoft YaHei UI"
         self._code_font = "Consolas"
@@ -178,12 +433,18 @@ class PreviewController(QObject):
             self._start_large_job(text, generation, ratio, started)
             return
         try:
-            fragment = f"<pre>{html.escape(text)}</pre>" if plain else (
-                renderer.render(text, self.base_dir) if renderer is not None else ""
-            )
+            if plain or renderer is None:
+                fragment = f"<pre>{html.escape(text)}</pre>"
+                self._code_blocks = {}
+            else:
+                fragment = renderer.render(text, self.base_dir)
+                self._code_blocks = dict(renderer.code_blocks)
             self._render_small(fragment)
+            self.browser.set_code_blocks(self._code_blocks)
         except Exception as exc:
             self._render_small(f"<pre>{html.escape(text)}</pre>")
+            self.browser.set_code_blocks({})
+            self._code_blocks = {}
             self.statusMessage.emit(f"渲染异常，已回退为纯文本：{exc}")
         self._finish_render(text, plain, ratio, started)
 
@@ -250,9 +511,15 @@ class PreviewController(QObject):
 
         if generation != self._generation or not chunks:
             return
+        # 合并所有 chunk 的代码块（每页最多 3 个 chunk 驻留，但锚点 id 全局稳定）
+        merged: dict[str, str] = {}
+        for chunk in chunks:
+            merged.update(chunk.code_blocks)
+        self._code_blocks = merged
         if not self._chunks or len(chunks) != len(self._chunks):
             center = round(ratio * (len(chunks) - 1))
             self._load_window(chunks, center - _PAGE_CHUNKS // 2, ratio)
+            self.browser.set_code_blocks(self._code_blocks)
             return
 
         document = self.browser.document()
@@ -382,4 +649,5 @@ class PreviewController(QObject):
         self._pending_native_ratio = None
         self._last_text = None
         self._dirty = True
+        self._code_blocks = {}
         self.browser.release_resources()
