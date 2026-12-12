@@ -103,3 +103,100 @@ MdReader 不写入、复制或删除受 Windows 保护的 `UserChoice` 和 Hash�
 “设置 → 清除配置”会恢复默认设置并清除最近文件记录，不改变文件关联。配置损坏时，原文件会备份为 `settings.bad.json`。
 
 卸载时退出 MdReader，删除 `MdReader.exe` 即可。如需同时删除配置和日志，可手动删除 `%APPDATA%\MdReader` 目录；如需移除打开方式信息，先执行“取消文件关联”。
+
+## 从源码打包为本地 exe
+
+### 环境要求
+
+- Windows 10 / 11
+- Python 3.10 或以上（建议 3.10 / 3.11，PySide6-Essentials 在这两个版本上最稳定）
+- 项目仓库已克隆到本地
+
+### 一键流程
+
+在项目根目录执行：
+
+```powershell
+# 1. 创建虚拟环境
+python -m venv .venv
+
+# 2. 激活虚拟环境
+.\.venv\Scripts\Activate.ps1
+
+# 3. 安装运行时和打包依赖
+pip install -r requirements.txt
+
+# 4. （可选）运行测试确认代码健康
+python -m pytest -q
+
+# 5. 执行打包
+python -m PyInstaller --noconfirm --clean MdReader.spec
+
+# 6. 产物位置
+dir dist\MdReader.exe
+```
+
+### 各步骤说明
+
+**1. 创建虚拟环境**
+
+使用项目根目录的 `.venv`，避免与系统 Python 环境中的包冲突。如果 PowerShell 阻止执行脚本，可先用管理员身份执行 `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`。
+
+**2. 安装依赖**
+
+`requirements.txt` 固定了与打包产物一致的版本：
+
+| 包 | 作用 |
+| --- | --- |
+| PySide6-Essentials 6.7.2 | Qt 界面框架（只用 Essentials，不装完整 PySide6，省体积） |
+| markdown-it-py 3.0.0 | Markdown 解析 |
+| mdit-py-plugins 0.4.2 | 脚注、任务列表、替换等扩展语法 |
+| Pygments 2.18.0 | 代码块语法高亮 |
+| charset-normalizer 3.4.2 | 自动识别文件编码 |
+| PyInstaller 6.16.0 | 打包工具 |
+
+**3. 运行测试**
+
+```powershell
+python -m pytest -q
+```
+
+本项目共有 77 项测试，覆盖文件读写、编辑器撤销栈、Markdown 渲染、预览分页、单实例通信、主题与 Windows 文件关联。全部通过后再打包。
+
+**4. 执行打包**
+
+```powershell
+python -m PyInstaller --noconfirm --clean MdReader.spec
+```
+
+- `--clean`：每次构建前清空中间目录，避免残留旧的分析结果。
+- `--noconfirm`：不询问直接覆盖 `dist/MdReader.exe`。
+- 使用 `MdReader.spec` 而非命令行参数：spec 文件内已经写好 Qt 插件裁剪列表、EXE 图标、控制台窗口关闭、UPX 关闭等配置。
+
+构建时间约 30–60 秒。完成后控制台输出类似：
+
+```
+Build complete! The results are available in: D:\...\mdReader\dist
+```
+
+### spec 文件要点
+
+`MdReader.spec` 已经按以下目标定制，通常不需要改动：
+
+- **单文件分发**（onefile）：所有依赖打进一个 `MdReader.exe`，双击即运行，无需额外 DLL。
+- **无控制台窗口**（`console=False`）：用户双击时不弹出黑窗口。
+- **关闭 UPX**（`upx=False`）：避免部分杀毒软件误报；exe 体积约 27.5 MiB。
+- **EXE 图标**：`mdreader/resources/app.ico`（包含 16×16 / 32×32 / 48×48 / 256×256 多尺寸）。
+- **Qt 插件裁剪**：排除了 `opengl32sw.dll`、`translations/*.qm`、`qdirect2d.dll`、`qminimal.dll`、`qoffscreen.dll` 等未用到的文件。
+- **模块排除**：排除了 Qt3D / Multimedia / Bluetooth / Sensors / SerialPort / QML / Quick 等本项目不使用的模块，以及 `tkinter`、`unittest`、`numpy`。
+
+### 常见问题
+
+| 问题 | 原因与解决 |
+| --- | --- |
+| `PermissionError: [WinError 5] 拒绝访问 dist\MdReader.exe` | 旧的 MdReader.exe 还在运行，文件被占用。关闭所有 MdReader 窗口后重试。 |
+| `ModuleNotFoundError` 运行时报 `PySide6` 或 `markdown_it` | 没有在激活虚拟环境后执行打包。先 `.\.venv\Scripts\Activate.ps1` 再 `python -m PyInstaller ...`。 |
+| 构建出的 exe 体积大于 50 MiB | 通常是 PyInstaller 分析阶段拉入了额外的 Qt 模块。检查 `MdReader.spec` 的 `excludes` 列表，按需追加，然后 `--clean` 重打。 |
+| 杀毒软件误报 | 关闭 UPX 后误报概率已大幅降低。如果仍被拦截，可以向杀软添加排除，或启用 Microsoft Defender 的受控文件夹访问白名单。 |
+| 虚拟环境无法激活 | PowerShell 执行策略限制。以管理员运行：`Set-ExecutionPolicy RemoteSigned -Scope CurrentUser -Force`。 |
+| 构建后运行找不到 `app.ico` | spec 文件用相对路径引用图标，必须在项目根目录执行打包命令。 |
